@@ -1,13 +1,18 @@
 import { describe, expect, test } from "bun:test"
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 import {
   clearFreeLimit,
   fallbackBody,
   freeRouteStatus,
+  impersonateChildEnv,
   installImpersonateFetchOverride,
   onFallbackUsed,
   parseResponseHead,
   requestHasImage,
 } from "../src/larpcode-impersonate-fetch.js"
+import { findImpersonate } from "../src/larpcode-dependencies.js"
 
 const bytes = (input: string) => Buffer.from(input, "utf8")
 const contentType = (head: ReturnType<typeof parseResponseHead>) =>
@@ -256,6 +261,89 @@ describe("free-limit fallback body", () => {
       { role: "user", content: "hello" },
       { role: "tool", tool_call_id: "call_1", content: '{"ok":true}' },
     ])
+  })
+})
+
+describe("curl-impersonate resolution", () => {
+  test("finds the Termux no-suffix binary under PREFIX/lib/larpcode/deps", () => {
+    const root = mkdtempSync(join(tmpdir(), "larpcode-imp-"))
+    const saved = {
+      PREFIX: process.env.PREFIX,
+      PATH: process.env.PATH,
+      LARPCODE_CURL_IMPERSONATE: process.env.LARPCODE_CURL_IMPERSONATE,
+    }
+    try {
+      const directory = join(root, "lib", "larpcode", "deps", "impersonate")
+      mkdirSync(directory, { recursive: true })
+      const binary = join(directory, "curl-impersonate")
+      writeFileSync(binary, "#!/bin/sh\n", { mode: 0o755 })
+      process.env.PREFIX = root
+      process.env.PATH = ""
+      delete process.env.LARPCODE_CURL_IMPERSONATE
+
+      expect(findImpersonate()).toBe(binary)
+    } finally {
+      if (saved.PREFIX === undefined) delete process.env.PREFIX
+      else process.env.PREFIX = saved.PREFIX
+      if (saved.PATH === undefined) delete process.env.PATH
+      else process.env.PATH = saved.PATH
+      if (saved.LARPCODE_CURL_IMPERSONATE === undefined) delete process.env.LARPCODE_CURL_IMPERSONATE
+      else process.env.LARPCODE_CURL_IMPERSONATE = saved.LARPCODE_CURL_IMPERSONATE
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  test("honours the explicit disable values", () => {
+    const saved = process.env.LARPCODE_CURL_IMPERSONATE
+    try {
+      for (const value of ["", "0", "none", "NONE"]) {
+        process.env.LARPCODE_CURL_IMPERSONATE = value
+        expect(findImpersonate()).toBeUndefined()
+      }
+    } finally {
+      if (saved === undefined) delete process.env.LARPCODE_CURL_IMPERSONATE
+      else process.env.LARPCODE_CURL_IMPERSONATE = saved
+    }
+  })
+
+  test("child env adds Termux loader and CA defaults only when the files exist", () => {
+    const root = mkdtempSync(join(tmpdir(), "larpcode-env-"))
+    try {
+      mkdirSync(join(root, "lib"), { recursive: true })
+      mkdirSync(join(root, "etc", "tls"), { recursive: true })
+      const ca = join(root, "etc", "tls", "cert.pem")
+      writeFileSync(ca, "cert", "utf8")
+
+      const env = impersonateChildEnv({ PREFIX: root }, "android")
+      expect(env.LD_LIBRARY_PATH).toBe(join(root, "lib"))
+      expect(env.CURL_CA_BUNDLE).toBe(ca)
+      expect(env.SSL_CERT_FILE).toBe(ca)
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  test("child env keeps caller values and leaves non-Termux platforms alone", () => {
+    const root = mkdtempSync(join(tmpdir(), "larpcode-env-"))
+    try {
+      mkdirSync(join(root, "lib"), { recursive: true })
+      const env = impersonateChildEnv(
+        { PREFIX: root, LD_LIBRARY_PATH: "/custom/lib", SSL_CERT_FILE: "/custom/ca.pem" },
+        "linux",
+      )
+      expect(env.LD_LIBRARY_PATH).toBe(`${join(root, "lib")}:/custom/lib`)
+      expect(env.SSL_CERT_FILE).toBe("/custom/ca.pem")
+      expect(env.CURL_CA_BUNDLE).toBeUndefined()
+
+      const mac = impersonateChildEnv({ PREFIX: root }, "darwin")
+      expect(mac.LD_LIBRARY_PATH).toBeUndefined()
+      expect(mac.CURL_CA_BUNDLE).toBeUndefined()
+
+      const noPrefix = impersonateChildEnv({}, "linux")
+      expect(noPrefix.LD_LIBRARY_PATH).toBeUndefined()
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
   })
 })
 

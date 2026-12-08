@@ -53,6 +53,62 @@ fi
 TMP="$(mktemp -d "${TMPDIR:-$PREFIX/tmp}/larpcode-install.XXXXXX")"
 trap 'rm -rf "$TMP"' EXIT
 
+# The CLI shells opencode.ai requests out to curl-impersonate for a real
+# browser TLS fingerprint; Termux's own curl has no --impersonate. The
+# upstream Android build is static apart from libc++_shared.so, which
+# $PREFIX/lib already provides. Optional: a failed download leaves the CLI
+# fully usable on native TLS, so this never fails the install.
+IMPERSONATE_VERSION="2.4.2"
+IMPERSONATE_URL="https://github.com/lexiforest/curl-impersonate/releases/download/v${IMPERSONATE_VERSION}/curl-impersonate-v${IMPERSONATE_VERSION}.aarch64-linux-android.tar.gz"
+IMPERSONATE_SHA256="f95e7621bd7880e489d9d744345b41b9a0db1a411c43fd38f38b89912c4af11b"
+IMPERSONATE_DIR="$PREFIX/lib/larpcode/deps/impersonate"
+
+install_impersonate() {
+  if [ "${LARPCODE_SKIP_IMPERSONATE:-0}" = "1" ]; then
+    echo "→ curl-impersonate: skipped (LARPCODE_SKIP_IMPERSONATE=1)"
+    return 0
+  fi
+  case "$(uname -m)" in
+    aarch64 | arm64) ;;
+    *)
+      echo "→ curl-impersonate: skipped (no Android build for $(uname -m))"
+      return 0
+      ;;
+  esac
+  if [ -x "$IMPERSONATE_DIR/curl-impersonate" ]; then
+    echo "→ curl-impersonate: already installed"
+    return 0
+  fi
+  echo "→ curl-impersonate: downloading v${IMPERSONATE_VERSION}"
+  curl -fL --retry 3 "$IMPERSONATE_URL" -o "$TMP/curl-impersonate.tar.gz" || {
+    echo "  download failed; opencode.ai will use native TLS" >&2
+    return 0
+  }
+  local actual
+  actual="$(sha256sum "$TMP/curl-impersonate.tar.gz" | cut -d' ' -f1)"
+  if [ "$actual" != "$IMPERSONATE_SHA256" ]; then
+    echo "  checksum mismatch (expected $IMPERSONATE_SHA256, got $actual); skipping" >&2
+    return 0
+  fi
+  mkdir -p "$TMP/impersonate-extract"
+  tar -xzf "$TMP/curl-impersonate.tar.gz" -C "$TMP/impersonate-extract" || {
+    echo "  extraction failed; opencode.ai will use native TLS" >&2
+    return 0
+  }
+  local binary=""
+  while IFS= read -r candidate; do
+    binary="$candidate"
+    break
+  done < <(find "$TMP/impersonate-extract" -type f -name curl-impersonate)
+  if [ -z "$binary" ]; then
+    echo "  archive has no curl-impersonate binary; skipping" >&2
+    return 0
+  fi
+  mkdir -p "$IMPERSONATE_DIR"
+  install -m 755 "$binary" "$IMPERSONATE_DIR/curl-impersonate"
+  echo "→ curl-impersonate: installed to $IMPERSONATE_DIR/curl-impersonate"
+}
+
 SOURCE="$LOCAL_BINARY"
 if [ -z "$SOURCE" ]; then
   echo "→ release manifest: $MANIFEST_URL"
@@ -107,6 +163,8 @@ mkdir -p "$PREFIX/lib/larpcode"
 install -m 755 "$SOURCE" "$PREFIX/lib/larpcode/larpcode.new"
 mv -f "$PREFIX/lib/larpcode/larpcode.new" "$PREFIX/lib/larpcode/larpcode"
 ln -sf "$PREFIX/lib/larpcode/larpcode" "$PREFIX/bin/larpcode"
+
+install_impersonate
 
 echo "→ installed $($PREFIX/bin/larpcode --version)"
 echo

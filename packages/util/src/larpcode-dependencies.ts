@@ -27,11 +27,10 @@ export type Report = {
   missing: number
 }
 
-const PREFIX = process.env.PREFIX
-
 function prefixBins(name: string): string[] {
-  if (!PREFIX) return []
-  return [path.join(PREFIX, "bin", name)]
+  const prefix = process.env.PREFIX
+  if (!prefix) return []
+  return [path.join(prefix, "bin", name)]
 }
 
 function firstFile(candidates: ReadonlyArray<string | undefined>): string | undefined {
@@ -60,11 +59,31 @@ export function findTor(): string | undefined {
 }
 
 export function findImpersonate(): string | undefined {
-  return (
-    findBundled("deps", "impersonate", "curl-impersonate") ??
-    firstFile(prefixBins("curl-impersonate")) ??
-    findOnPath(["curl-impersonate", "curl_chrome116", "curl_chrome120"])
-  )
+  const env = process.env.LARPCODE_CURL_IMPERSONATE?.trim()
+  // Same disable values the fetch resolver accepts, so the doctor report does
+  // not advertise a binary the runtime deliberately ignores.
+  if (env === "" || env === "0" || env?.toLowerCase() === "none") return undefined
+  // The bundled Windows build is `curl-impersonate.exe`; Termux/Linux builds
+  // are `curl-impersonate` (no suffix). Check both so the detector and the
+  // fetch resolver agree on every platform.
+  const names =
+    process.platform === "win32"
+      ? ["curl-impersonate.exe", "curl-impersonate"]
+      : ["curl-impersonate", "curl-impersonate.exe"]
+  const prefix = process.env.PREFIX
+  const candidates = [
+    env,
+    ...names.map((name) => findBundled("deps", "impersonate", name)),
+    ...(prefix
+      ? names.flatMap((name) => [
+          ...prefixBins(name),
+          // install-termux.sh places the Android build here.
+          path.join(prefix, "lib", "larpcode", "deps", "impersonate", name),
+        ])
+      : []),
+  ]
+  const wrappers = ["curl_chrome116", "curl_chrome120", "curl_chrome131", "curl_chrome136"]
+  return firstFile(candidates) ?? findOnPath([...names, ...wrappers])
 }
 
 export function findBundled(...parts: string[]): string | undefined {
@@ -148,7 +167,7 @@ export function inspect(): Report {
       detail: impersonate ?? "curl-impersonate not found.",
       hint: impersonate
         ? "opencode.ai requests can carry a browser TLS fingerprint."
-        : "Optional. opencode.ai requests fall back to native TLS when curl-impersonate is unavailable.",
+        : "Optional. Install it with the Termux installer (or set LARPCODE_CURL_IMPERSONATE); without it opencode.ai requests use native TLS.",
     },
   ]
   return {

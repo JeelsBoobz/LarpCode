@@ -28,12 +28,13 @@ export * as LarpcodeImpersonateFetch from "./larpcode-impersonate-fetch.js"
 // same proxy, so proxy rotation + Chrome JA3 stack together.
 
 import { spawn, execFile } from "node:child_process"
-import { appendFileSync, mkdirSync, statSync } from "node:fs"
+import { appendFileSync, existsSync, mkdirSync, statSync } from "node:fs"
 import { writeFile, unlink } from "node:fs/promises"
 import { createHash } from "node:crypto"
 import { homedir, tmpdir } from "node:os"
-import { dirname as pathDirname, join as pathJoin, resolve as pathResolve } from "node:path"
+import { dirname as pathDirname, join as pathJoin } from "node:path"
 import * as LarpcodeSettings from "./larpcode-settings.js"
+import { findImpersonate } from "./larpcode-dependencies.js"
 
 // The fetch underneath our override. Captured when the override installs, not
 // at module load, so an earlier bootstrap patch (Tor, a user proxy wrapper)
@@ -62,7 +63,7 @@ function diag(line: string): void {
 // checked yet.
 let _cachedBin: string | null | undefined
 
-// Candidate layout:
+// Candidate layout (Windows installer):
 //   {install}\desktop-pkg\resources\opencode-cli.exe   ← process.execPath
 //   {install}\deps\impersonate\curl-impersonate.exe    ← what we want
 //
@@ -70,8 +71,13 @@ let _cachedBin: string | null | undefined
 //   {repo}/installer-stage/app/desktop-pkg/resources/opencode-cli.exe
 //   {repo}/installer-stage/deps/impersonate/curl-impersonate.exe
 //
+// Termux layout (install-termux.sh):
+//   $PREFIX/lib/larpcode/larpcode                      ← process.execPath
+//   $PREFIX/lib/larpcode/deps/impersonate/curl-impersonate
+//
 // Walk up from execPath looking for a sibling `deps/impersonate/
-// curl-impersonate.exe`. Covers both.
+// curl-impersonate[.exe]`, then fall back to the shared dependency probe
+// (Termux PREFIX/bin, PATH, and the lexiforest wrapper names).
 function resolveImpersonateBin(): string | null {
   if (_cachedBin !== undefined) return _cachedBin
   // Explicit override for custom installs and for environments that must
@@ -79,44 +85,67 @@ function resolveImpersonateBin(): string | null {
   // binary next to the executable.
   const configured = process.env.LARPCODE_CURL_IMPERSONATE
   if (configured !== undefined) {
-    if (configured === "" || configured === "0" || configured.toLowerCase() === "none") {
+    const value = configured.trim()
+    if (value === "" || value === "0" || value.toLowerCase() === "none") {
       _cachedBin = null
       diag(`[impersonate] disabled by LARPCODE_CURL_IMPERSONATE — using native fetch + free fallback`)
       return null
     }
     try {
-      statSync(configured)
-      _cachedBin = configured
-      diag(`[impersonate] binary resolved from LARPCODE_CURL_IMPERSONATE at ${configured}`)
-      return configured
-    } catch {
-      diag(`[impersonate] LARPCODE_CURL_IMPERSONATE does not exist at ${configured} — using native fetch`)
-      _cachedBin = null
-      return null
-    }
-  }
-  try {
-    let dir = pathResolve(pathDirname(process.execPath))
-    for (let i = 0; i < 6; i++) {
-      const candidate = pathJoin(dir, "deps", "impersonate", "curl-impersonate.exe")
-      try {
-        statSync(candidate)
-        _cachedBin = candidate
-        diag(`[impersonate] binary resolved at ${candidate}`)
-        return candidate
-      } catch {
-        /* keep walking */
+      if (statSync(value).isFile()) {
+        _cachedBin = value
+        diag(`[impersonate] binary resolved from LARPCODE_CURL_IMPERSONATE at ${value}`)
+        return value
       }
-      const parent = pathDirname(dir)
-      if (parent === dir) break
-      dir = parent
+    } catch {
+      /* fall through to the disabled path below */
     }
-  } catch (e) {
-    diag(`[impersonate] resolver error: ${(e as Error).message}`)
+    diag(`[impersonate] LARPCODE_CURL_IMPERSONATE does not exist at ${value} — using native fetch`)
+    _cachedBin = null
+    return null
+  }
+  // Reuse the shared probe so the doctor/settings report and the fetch path
+  // agree on what counts as an installed curl-impersonate. This covers the
+  // Termux build (no `.exe` suffix) and a binary in PREFIX/bin or PATH.
+  const found = findImpersonate()
+  if (found) {
+    _cachedBin = found
+    diag(`[impersonate] binary resolved at ${found}`)
+    return found
   }
   _cachedBin = null
   diag(`[impersonate] binary NOT found — falling back to native fetch`)
   return null
+}
+
+// Termux's prebuilt curl-impersonate is an NDK/bionic binary. Two runtime
+// details are required that the desktop install does not need:
+//   1. libc++_shared.so lives in $PREFIX/lib and is not on the default loader
+//      search path for a binary outside $PREFIX/bin.
+//   2. the BoringSSL build carries no built-in CA store, so it needs the
+//      Termux ca-certificates bundle, otherwise every HTTPS request dies with
+//      "unable to get local issuer certificate" (curl exit 60).
+// Caller-supplied values always win; only fill in defaults.
+export function impersonateChildEnv(
+  base: NodeJS.ProcessEnv = process.env,
+  platform: NodeJS.Platform = process.platform,
+): NodeJS.ProcessEnv {
+  const env = { ...base }
+  if (platform !== "android" && platform !== "linux") return env
+  const prefix = env.PREFIX
+  if (!prefix) return env
+  const lib = pathJoin(prefix, "lib")
+  if (existsSync(lib)) {
+    env.LD_LIBRARY_PATH = env.LD_LIBRARY_PATH ? `${lib}:${env.LD_LIBRARY_PATH}` : lib
+  }
+  if (!env.CURL_CA_BUNDLE && !env.SSL_CERT_FILE) {
+    const ca = pathJoin(prefix, "etc", "tls", "cert.pem")
+    if (existsSync(ca)) {
+      env.CURL_CA_BUNDLE = ca
+      env.SSL_CERT_FILE = ca
+    }
+  }
+  return env
 }
 
 // Browser profiles curl-impersonate v2.3.2 supports. Kept to a moderate pool
@@ -1054,7 +1083,7 @@ async function impersonateFetchViaSubprocess(
   args.push(url)
 
   return new Promise<Response>((resolve, reject) => {
-    const child = spawn(bin, args, { stdio: ["pipe", "pipe", "pipe"], windowsHide: true })
+    const child = spawn(bin, args, { stdio: ["pipe", "pipe", "pipe"], windowsHide: true, env: impersonateChildEnv() })
     const stderrChunks: Buffer[] = []
     child.stderr.on("data", (chunk) => stderrChunks.push(chunk as Buffer))
     child.on("error", (e) => {
