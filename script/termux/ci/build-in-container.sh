@@ -38,13 +38,14 @@ fi
   exit 1
 }
 
-BUN_TERMUX_VERSION="$(python3 -c 'import json;print(json.load(open("/workspace/termux.json"))["bunTermux"])')"
-
 echo "=== packages ==="
 PREFIX="${PREFIX:-/data/data/com.termux/files/usr}"
 echo "deb https://packages.termux.dev/apt/termux-main stable main" > "$PREFIX/etc/apt/sources.list"
 apt update -y
 apt install -y curl dpkg git python file coreutils
+
+# Read the pins only after python is available: the image ships without it.
+BUN_TERMUX_VERSION="$(python3 -c 'import json;print(json.load(open("/workspace/termux.json"))["bunTermux"])')"
 
 echo "=== bun-termux $BUN_TERMUX_VERSION ==="
 DEB="bun_${BUN_TERMUX_VERSION}_aarch64.deb"
