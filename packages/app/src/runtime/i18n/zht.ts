@@ -725,7 +725,7 @@ export const dict = {
   "settings.about.otherContributor.other": "其他{{count}}人",
   "settings.about.firstPublished": "首次在美國密蘇裏州發佈",
   "settings.about.firstIllustrated": "首次在英國倫敦展出",
-  "settings.about.website": "github.com/Tazmyan/LarpCode",
+  "settings.about.website": "github.com/JeelsBoobz/LarpCode",
   "settings.about.description": "LarpCode ，開源編碼代理",
   "settings.about.typeset": "Inter和IBM Plex Mono中的排版",
   "settings.about.tagline": "如果沒有您， AI就無法構建出色的軟件",

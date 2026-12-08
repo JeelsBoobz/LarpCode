@@ -1,0 +1,8 @@
+{
+  "$comment": "Pins for the Termux/Android (bionic aarch64) release line. Bump these deliberately; the Android build refuses to run when @androidtui/* has no matching version.",
+  "androidtui": "0.8.3",
+  "bunTermux": "1.4.5",
+  "binary": "larpcode-android-arm64",
+  "assetKey": "android-arm64",
+  "installPath": "lib/larpcode/larpcode"
+}

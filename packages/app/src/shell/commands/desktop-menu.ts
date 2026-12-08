@@ -272,19 +272,19 @@ export const DESKTOP_MENU: DesktopMenu[] = [
     id: "help",
     labelKey: "desktop.menu.help",
     items: [
-      { type: "item", labelKey: "desktop.menu.documentation", href: "https://github.com/Tazmyan/LarpCode#readme" },
+      { type: "item", labelKey: "desktop.menu.documentation", href: "https://github.com/JeelsBoobz/LarpCode#readme" },
       { type: "item", labelKey: "desktop.menu.supportForum", href: "https://discord.gg/CXXxz68BR5" },
       { type: "item", labelKey: "desktop.menu.exportLogs", command: "logs.export" },
       { type: "separator" },
       {
         type: "item",
         labelKey: "desktop.menu.shareFeedback",
-        href: "https://github.com/Tazmyan/LarpCode/issues/new",
+        href: "https://github.com/JeelsBoobz/LarpCode/issues/new",
       },
       {
         type: "item",
         labelKey: "desktop.menu.reportBug",
-        href: "https://github.com/Tazmyan/LarpCode/issues/new",
+        href: "https://github.com/JeelsBoobz/LarpCode/issues/new",
       },
     ],
   },

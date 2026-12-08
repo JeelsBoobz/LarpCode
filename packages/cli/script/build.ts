@@ -16,6 +16,12 @@ import { resolveOpencodePty } from "./opencode-pty"
 import { NativeArch } from "../../../script/native-arch"
 import { bundledModelsSnapshot, modelsSnapshotPlugin } from "../../core/script/models-snapshot"
 
+// Termux/bionic port: no android prebuilts for pty or the parcel watcher, and
+// upstream @opentui natives are glibc-only. The manifests are rewritten to the
+// @androidtui/* rebuilds by script/termux/manifest.ts before install, so only
+// the compile-time switches below need to know about Termux.
+const isTermux = process.platform === "android" || process.env.TERMUX_VERSION !== undefined
+
 const dir = path.resolve(import.meta.dirname, "..")
 const binary = "opencode"
 const outdir = path.resolve(
@@ -128,11 +134,20 @@ const wsReexportPlugin: BunPlugin = {
 }
 
 for (const item of targets) {
-  const opencodePty = await resolveOpencodePty({
-    platform: item.os,
-    arch: item.arch,
-    ...(item.os === "linux" ? { libc: item.abi ?? "glibc" } : {}),
-  })
+  // Termux: the only pty prebuilts are glibc/android-native, never linux-gnu.
+  let opencodePty
+  try {
+    opencodePty = isTermux
+      ? undefined
+      : await resolveOpencodePty({
+          platform: item.os,
+          arch: item.arch,
+          ...(item.os === "linux" ? { libc: item.abi ?? "glibc" } : {}),
+        })
+  } catch (err) {
+    if (!isTermux) throw err
+    opencodePty = undefined
+  }
   const opencodePtyPlugin: BunPlugin = {
     name: "opencode-pty-binary",
     setup(build) {
@@ -160,7 +175,9 @@ export default { path: file, version: ${JSON.stringify(opencodePty.version)}, sh
     name: "parcel-watcher-binding",
     setup(build) {
       build.onLoad({ filter: /filesystem[/\\]watcher-binding\.ts$/ }, () => ({
-        contents: `export default () => require(${JSON.stringify(parcelWatcherPackage)})`,
+        contents: isTermux
+          ? `export default () => { throw new Error("larpcode: @parcel/watcher has no android/bionic binding") }`
+          : `export default () => require(${JSON.stringify(parcelWatcherPackage)})`,
         loader: "js",
       }))
     },
@@ -185,14 +202,14 @@ export default { path: file, version: ${JSON.stringify(opencodePty.version)}, sh
     external: ["node-gyp"],
     format: "esm",
     minify: true,
-    bytecode: true,
+    bytecode: !isTermux,
     sourcemap:
       process.env.LARPCODE_RELEASE === "1"
         ? "none"
         : Script.channel === "dev" || Script.channel === "local"
           ? "inline"
           : "none",
-    splitting: true,
+    splitting: !isTermux,
     compile: {
       autoloadBunfig: false,
       autoloadDotenv: false,

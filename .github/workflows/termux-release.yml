@@ -1,0 +1,155 @@
+name: termux-release
+run-name: ${{ github.ref_type == 'tag' && format('termux release {0}', github.ref_name) || 'termux release build' }}
+
+# Builds the LarpCode CLI for Termux/Android (bionic aarch64, no proot) and
+# publishes it to the same GitHub release the updater reads.
+#
+# The build runs inside termux/termux-docker on an arm64 runner: the target is
+# Android/bionic, so a glibc host cannot produce (or even link) this binary.
+#
+# Feed contract, consumed by `larpcode upgrade` in the compiled CLI:
+#   https://github.com/<repo>/releases/latest/download/cli.json
+#   { "version": "X.Y.Z", "assets": { "android-arm64": { url, sha256 } } }
+# The Windows standalone CLI uses the same file; entries from an existing
+# cli.json on the tag are merged, never dropped.
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version to build when the ref is not a tag (defaults to VERSION)"
+        required: false
+        type: string
+
+concurrency:
+  group: termux-release-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+env:
+  OPENCODE_CHANNEL: prod
+
+jobs:
+  build:
+    name: build android-arm64
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 90
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      tag: ${{ steps.version.outputs.tag }}
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Resolve version
+        id: version
+        run: |
+          set -euo pipefail
+          version="$(tr -d '[:space:]' < VERSION)"
+          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "VERSION must be semver-like, got '$version'" >&2
+            exit 1
+          fi
+          if [[ "$GITHUB_REF_TYPE" == "tag" && "$GITHUB_REF_NAME" != "v$version" ]]; then
+            echo "tag $GITHUB_REF_NAME does not match VERSION v$version" >&2
+            exit 1
+          fi
+          requested="${{ inputs.version }}"
+          if [[ -n "$requested" && "${requested#v}" != "$version" ]]; then
+            echo "requested $requested, but VERSION is $version" >&2
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "tag=v$version" >> "$GITHUB_OUTPUT"
+
+      - name: Build in termux-docker
+        env:
+          OPENCODE_VERSION: ${{ steps.version.outputs.version }}
+        run: bash script/termux/ci/build-on-runner.sh
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: package.json
+
+      - name: Fetch existing update feed
+        id: feed
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist/existing
+          if gh release download "${{ steps.version.outputs.tag }}" --pattern cli.json --dir dist/existing --clobber 2>/dev/null; then
+            echo "merged=dist/existing/cli.json" >> "$GITHUB_OUTPUT"
+          else
+            echo "no cli.json on ${{ steps.version.outputs.tag }}; writing a new feed"
+            echo "merged=" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Stage release assets
+        run: |
+          set -euo pipefail
+          binary="$(cd .. && pwd)/out/larpcode-android-arm64"
+          merge="${{ steps.feed.outputs.merged }}"
+          bun script/termux/assets.ts \
+            --binary "$binary" \
+            --out dist/release-termux \
+            --repository "$GITHUB_REPOSITORY" \
+            --tag "${{ steps.version.outputs.tag }}" \
+            ${merge:+--merge "$merge"}
+
+      - name: Verify checksums
+        working-directory: dist/release-termux
+        run: sha256sum -c SHA256SUMS
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: termux-assets
+          path: dist/release-termux
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    name: publish
+    needs: build
+    if: github.ref_type == 'tag' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Download assets
+        uses: actions/download-artifact@v4
+        with:
+          name: termux-assets
+          path: dist/release-termux
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.build.outputs.tag }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          set -euo pipefail
+          cd dist/release-termux
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber \
+              larpcode-android-arm64 install-termux.sh cli.json SHA256SUMS
+          else
+            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" \
+              --target "$GITHUB_SHA" \
+              --title "LarpCode $VERSION (Termux/Android)" \
+              --notes "Termux/Android (bionic aarch64) build.
+
+          Install:
+          \`\`\`
+          curl -fsSL https://github.com/$GITHUB_REPOSITORY/releases/latest/download/install-termux.sh | bash
+          \`\`\`
+
+          Then run \`larpcode\`. Updates: \`larpcode upgrade\`." \
+              larpcode-android-arm64 install-termux.sh cli.json SHA256SUMS
+          fi

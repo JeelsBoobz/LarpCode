@@ -47,6 +47,12 @@ export class UpgradeError extends Error {
 
 declare const LARPCODE_DESKTOP_DISTRIBUTION: string | undefined
 declare const LARPCODE_CLI_DISTRIBUTION: string | undefined
+
+// The release feed lives in this fork's releases. The Android/Termux build is
+// published there too, so `larpcode upgrade` keeps working off-device CI.
+const releaseRepository = process.env.LARPCODE_RELEASE_REPOSITORY ?? "JeelsBoobz/LarpCode"
+const releaseUrl = (suffix: string) => `https://github.com/${releaseRepository}/${suffix}`
+
 // Release builds ship either inside the LarpCode desktop installer or as a
 // standalone CLI. The desktop manages its own bundled copy, so that updater
 // must never reach OpenCode's npm, Homebrew, WinGet or curl channels. The
@@ -58,14 +64,14 @@ const desktopUpdate = () =>
     title: "LarpCode updates through the desktop app",
     detail:
       "This CLI was installed with the LarpCode desktop app. Use the app's update prompt, or download and run the latest LarpCode installer.",
-    command: "https://github.com/Tazmyan/LarpCode/releases/latest",
+    command: releaseUrl("releases/latest"),
     retry: "Install the new version, then open a new terminal.",
   })
 
 const standaloneManifestUrl = (version?: string) =>
   version
-    ? `https://github.com/Tazmyan/LarpCode/releases/download/v${encodeURIComponent(version)}/cli.json`
-    : "https://github.com/Tazmyan/LarpCode/releases/latest/download/cli.json"
+    ? releaseUrl(`releases/download/v${encodeURIComponent(version)}/cli.json`)
+    : releaseUrl("releases/latest/download/cli.json")
 
 const standaloneAssetKey = `${process.platform}-${process.arch}`
 
@@ -528,7 +534,7 @@ const make = Effect.gen(function* () {
         new UpgradeError({
           title: `LarpCode ${version} is not available`,
           detail: `The release tagged v${version} published CLI version ${manifest.version}.`,
-          command: "https://github.com/Tazmyan/LarpCode/releases",
+          command: releaseUrl("releases"),
           retry: "Choose a version from the releases page, then run larpcode upgrade again.",
         }),
       )
@@ -546,7 +552,7 @@ const make = Effect.gen(function* () {
         new UpgradeError({
           title: `LarpCode ${version} does not support this platform`,
           detail: `No CLI download is published for ${standaloneAssetKey}.`,
-          command: "https://github.com/Tazmyan/LarpCode/releases",
+          command: releaseUrl("releases"),
           retry: "Download a release that matches your operating system and architecture.",
         }),
       )
@@ -560,7 +566,7 @@ const make = Effect.gen(function* () {
           {
             title: "Could not download the LarpCode CLI",
             detail: errorDetail(cause),
-            command: "https://github.com/Tazmyan/LarpCode/releases",
+            command: releaseUrl("releases"),
             retry: "Check your network, then run larpcode upgrade again.",
           },
           { cause },
@@ -571,7 +577,7 @@ const make = Effect.gen(function* () {
         new UpgradeError({
           title: "Could not download the LarpCode CLI",
           detail: `The release download returned HTTP ${response.status}.`,
-          command: "https://github.com/Tazmyan/LarpCode/releases",
+          command: releaseUrl("releases"),
           retry: "Try again in a few minutes.",
         }),
       )
@@ -593,7 +599,7 @@ const make = Effect.gen(function* () {
         new UpgradeError({
           title: "The LarpCode CLI download did not match its checksum",
           detail: "The downloaded file was incomplete or had been modified.",
-          command: "https://github.com/Tazmyan/LarpCode/releases",
+          command: releaseUrl("releases"),
           retry: "Download the release again from the official releases page.",
         }),
       )

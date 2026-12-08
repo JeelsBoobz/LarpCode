@@ -7,7 +7,52 @@ and extra tools for working with AI models.
 It runs on your own machine. Your files and prompts stay local, except for the
 requests you choose to send to an AI provider.
 
+## Termux / Android
+
+LarpCode also ships a native Android build for Termux: no proot, no chroot, no
+root. The binary targets `aarch64` bionic and is built from this repository by
+the `termux-release` workflow.
+
+```
+curl -fsSL https://github.com/JeelsBoobz/LarpCode/releases/latest/download/install-termux.sh | bash
+larpcode
+```
+
+The installer verifies the download against `cli.json` from the same release,
+writes the binary to `$PREFIX/lib/larpcode/larpcode`, and links
+`$PREFIX/bin/larpcode`. `larpcode upgrade` reads that same manifest, so new
+Android builds install in place.
+
+Build it yourself, on the device:
+
+```
+pkg install git curl
+curl -fsSL https://raw.githubusercontent.com/bd-loser/bun-termux/main/scripts/install.sh | bash
+git clone https://github.com/JeelsBoobz/LarpCode ~/LarpCode
+bash ~/LarpCode/script/termux/rebuild.sh
+```
+
+Notes for the Android line:
+
+- `script/termux/manifest.ts` rewrites the workspace pins to the
+  `@androidtui/*` OpenTUI rebuilds at build time. The committed manifests stay
+  on upstream OpenTUI, so the Windows/macOS/Linux jobs are untouched.
+- `termux.json` pins the OpenTUI rebuild and the bionic Bun runtime. Bump both
+  deliberately: the build fails rather than silently mixing ABI versions.
+- The web UI is not embedded (`larpcode serve` has no `/`), which keeps the
+  binary ~175 MB instead of ~200 MB.
+- `@opencode/pty` and `@parcel/watcher` publish no Android/bionic binaries. The
+  TUI works; the compiled watcher binding throws, so file watching falls back
+  to polling.
+- The release workflow runs inside `termux/termux-docker:aarch64` on an arm64
+  runner, because a glibc host cannot link a bionic executable.
+- Windows-only helpers (WARP, Tor, curl-impersonate) are absent; `larpcode
+  doctor` reports them as warnings.
+
 ## Download
+
+This fork publishes **Termux/Android** builds. The Windows installers below
+come from upstream [Tazmyan/LarpCode](https://github.com/Tazmyan/LarpCode).
 
 LarpCode comes in two shapes. Choose one:
 
