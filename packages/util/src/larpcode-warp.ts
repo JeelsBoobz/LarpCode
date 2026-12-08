@@ -4,25 +4,23 @@ import { homedir } from "node:os"
 import path from "node:path"
 import { findWarp } from "./larpcode-dependencies.js"
 
-// Cloudflare WARP control used by both the automatic free-limit rotation and
-// the manual Reset action.
+// WARP control for automatic rotation and manual reset.
 //
-// The previous automatic path deleted the registration and created a new one
-// without ever reconnecting. WARP therefore stayed down, every request left on
-// the raw ISP address, and the rotation looked like it did nothing. This module
-// treats "connected" as the contract: every path either leaves WARP connected
-// or reports the exact step that failed.
+// Termux Android target: uses a warp-cli-compatible command resolved from
+// LARPCODE_WARP_BIN/WARP_CLI or PATH/PREFIX (e.g. warp-cli or a compatible shim).
+// No Windows-specific paths.
 //
-// The sequence is deliberately ordered:
-//   1. make sure WARP is connected before measuring the "before" address;
-//   2. disconnect fully and wait for the daemon to report it;
-//   3. replace the free registration (or rotate tunnel keys when the account is
-//      not a free consumer registration);
-//   4. connect again and poll until the daemon reports Connected;
-//   5. probe the egress address and report whether it actually changed.
+// Contract: every path either leaves WARP connected or reports the exact step
+// that failed.
 //
-// `warp-cli connect` returns before the tunnel is usable, so every wait is a
-// poll on `warp-cli status`, never a fixed sleep.
+// Sequence:
+//   1. ensure connected before measuring "before" address;
+//   2. disconnect and wait for disconnected status;
+//   3. replace free registration (or rotate tunnel keys for non-free accounts);
+//   4. connect and poll until Connected;
+//   5. probe egress address and report transition.
+//
+// `connect` may return before tunnel is usable, so waits poll status (no fixed sleep).
 
 export type WarpState = "connected" | "connecting" | "disconnected" | "unknown"
 
@@ -88,7 +86,7 @@ function runWarp(warp: string, args: string[], timeoutMs = COMMAND_TIMEOUT_MS): 
     execFile(
       warp,
       ["--accept-tos", ...args],
-      { windowsHide: true, timeout: timeoutMs, maxBuffer: 1024 * 1024, encoding: "utf8" },
+      { timeout: timeoutMs, maxBuffer: 1024 * 1024, encoding: "utf8" },
       (error, stdout, stderr) => {
         const code =
           error === null
@@ -219,8 +217,8 @@ export type WarpEnsureOutcome =
 export async function ensureWarpConnected(log = defaultLog): Promise<WarpEnsureOutcome> {
   const warp = findWarp()
   if (!warp) {
-    log("[warp] ensure skipped: warp-cli not installed")
-    return { status: "skipped", reason: "warp-cli not installed" }
+    log("[warp] ensure skipped: warp-cli-compatible command not found")
+    return { status: "skipped", reason: "warp-cli-compatible command not found (set LARPCODE_WARP_BIN or install warp-cli shim)" }
   }
   const steps: string[] = []
   try {
@@ -246,8 +244,8 @@ export async function rotateWarpEgress(options: WarpRotationOptions = {}): Promi
   const warp = findWarp()
   const log = options.log ?? defaultLog
   if (!warp) {
-    log("[warp] rotation skipped: warp-cli not installed")
-    return { status: "skipped", reason: "warp-cli not installed" }
+    log("[warp] rotation skipped: warp-cli-compatible command not found")
+    return { status: "skipped", reason: "warp-cli-compatible command not found (set LARPCODE_WARP_BIN or install warp-cli shim)" }
   }
 
   const steps: string[] = []

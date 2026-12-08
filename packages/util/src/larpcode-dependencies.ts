@@ -27,27 +27,44 @@ export type Report = {
   missing: number
 }
 
-const WARP_CANDIDATES = [
-  "C:\\Program Files\\Cloudflare\\Cloudflare WARP\\warp-cli.exe",
-  "C:\\Program Files (x86)\\Cloudflare\\Cloudflare WARP\\warp-cli.exe",
-]
+const PREFIX = process.env.PREFIX
 
-export function findWarp(): string | undefined {
-  for (const candidate of WARP_CANDIDATES) if (existsSync(candidate)) return candidate
-  return findOnPath(["warp-cli", "warp-cli.exe"])
+function prefixBins(name: string): string[] {
+  if (!PREFIX) return []
+  return [path.join(PREFIX, "bin", name)]
 }
 
-export function findTor(): string | undefined {
-  const binary = process.platform === "win32" ? "tor.exe" : "tor"
-  const bundled = findBundled("deps", "tor", binary)
-  if (bundled) return bundled
-  const override = process.env.LARPCODE_TOR_BIN
-  if (override && existsSync(override)) return override
+function firstFile(candidates: ReadonlyArray<string | undefined>): string | undefined {
+  for (const candidate of candidates) {
+    if (!candidate) continue
+    if (existsSync(candidate)) return candidate
+  }
   return undefined
 }
 
+export function findWarp(): string | undefined {
+  const env = process.env.LARPCODE_WARP_BIN?.trim() || process.env.WARP_CLI?.trim()
+  return (
+    firstFile([env, ...prefixBins("warp-cli"), ...prefixBins("wgcf"), ...prefixBins("warp-svc")]) ??
+    findOnPath(["warp-cli", "wgcf", "warp"])
+  )
+}
+
+export function findTor(): string | undefined {
+  const env = process.env.LARPCODE_TOR_BIN?.trim()
+  const bundled = findBundled("deps", "tor", "tor")
+  return (
+    firstFile([env, bundled, ...prefixBins("tor")]) ??
+    findOnPath(["tor"])
+  )
+}
+
 export function findImpersonate(): string | undefined {
-  return findBundled("deps", "impersonate", "curl-impersonate.exe")
+  return (
+    findBundled("deps", "impersonate", "curl-impersonate") ??
+    firstFile(prefixBins("curl-impersonate")) ??
+    findOnPath(["curl-impersonate", "curl_chrome116", "curl_chrome120"])
+  )
 }
 
 export function findBundled(...parts: string[]): string | undefined {
@@ -64,15 +81,10 @@ export function findBundled(...parts: string[]): string | undefined {
 
 export function findOnPath(names: ReadonlyArray<string>): string | undefined {
   const directories = (process.env.PATH ?? "").split(path.delimiter).filter(Boolean)
-  const extensions =
-    process.platform === "win32" ? (process.env.PATHEXT ?? ".EXE;.CMD;.BAT;.COM").split(";").filter(Boolean) : [""]
   for (const directory of directories) {
     for (const name of names) {
-      for (const extension of extensions) {
-        const suffix = extension !== "" && !name.toLowerCase().endsWith(extension.toLowerCase()) ? extension : ""
-        const candidate = path.join(directory, name + suffix)
-        if (existsSync(candidate)) return candidate
-      }
+      const candidate = path.join(directory, name)
+      if (isFile(candidate)) return candidate
     }
   }
   return undefined
@@ -113,30 +125,30 @@ export function inspect(): Report {
       name: "Cloudflare WARP",
       installed: Boolean(warp),
       path: warp,
-      detail: warp ?? "You don't have Cloudflare WARP installed (warp-cli.exe not found).",
+      detail: warp ?? "WARP command not found (expected warp-cli-compatible command in PATH/PREFIX).",
       hint: warp
-        ? "Auto-rotate can reset your egress IP through WARP."
-        : "Install it from https://1.1.1.1/ to rotate your egress IP automatically.",
+        ? "Auto-rotate can reset your egress IP through the WARP-compatible command."
+        : "Install/provide a warp-cli-compatible command (or set LARPCODE_WARP_BIN) to rotate egress IP automatically on Termux.",
     },
     {
       id: "tor",
       name: "Tor",
       installed: Boolean(tor),
       path: tor,
-      detail: tor ?? "Bundled Tor was not found (tor.exe).",
+      detail: tor ?? "Tor binary not found in PATH/PREFIX.",
       hint: tor
         ? "Deep resets can rotate a Tor circuit when Tor routing is enabled."
-        : "Optional. Deep resets cannot rotate a Tor circuit; WARP rotation still works. Set LARPCODE_TOR_BIN or use the desktop build.",
+        : "Install Tor on Termux (`pkg install tor`) or set LARPCODE_TOR_BIN.",
     },
     {
       id: "impersonate",
       name: "curl-impersonate",
       installed: Boolean(impersonate),
       path: impersonate,
-      detail: impersonate ?? "Bundled curl-impersonate was not found.",
+      detail: impersonate ?? "curl-impersonate not found.",
       hint: impersonate
-        ? "opencode.ai requests carry a browser TLS fingerprint."
-        : "Optional. opencode.ai requests fall back to the native TLS fingerprint; the desktop build bundles it.",
+        ? "opencode.ai requests can carry a browser TLS fingerprint."
+        : "Optional. opencode.ai requests fall back to native TLS when curl-impersonate is unavailable.",
     },
   ]
   return {

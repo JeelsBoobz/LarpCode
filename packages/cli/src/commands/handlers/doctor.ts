@@ -101,10 +101,10 @@ const handler = Effect.fn("cli.doctor")(function* (input: Runtime.Input<typeof C
   checks.push({
     name: "Proxy",
     status: dependencies.proxy.configured ? "ok" : "info",
-    detail: dependencies.proxy.value ?? "No HTTPS_PROXY set; egress uses the system network.",
+    detail: dependencies.proxy.value ?? "No HTTPS_PROXY/ALL_PROXY set; egress uses the system network.",
     hint: dependencies.proxy.configured
       ? undefined
-      : "Cloudflare WARP routes traffic at the system level, so a proxy is optional.",
+      : "Optional on Termux. Tor mode can route opencode.ai traffic without a global proxy; WARP mode needs a warp-cli-compatible command/service.",
   })
 
   const databases = findOpenCodeDatabases(global.data)

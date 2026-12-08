@@ -46,13 +46,15 @@ Notes for the Android line:
   to polling.
 - The release workflow runs inside `termux/termux-docker:aarch64` on an arm64
   runner, because a glibc host cannot link a bionic executable.
-- Windows-only helpers (WARP, Tor, curl-impersonate) are absent; `larpcode
-  doctor` reports them as warnings.
+- Egress helpers are Termux-only: Tor uses `tor` (`pkg install tor` or
+  `LARPCODE_TOR_BIN`). WARP mode uses a `warp-cli`-compatible command from
+  PATH/`$PREFIX/bin` or `LARPCODE_WARP_BIN` (shim/wrapper with same command flow
+  is supported). `larpcode doctor` reports missing helpers.
 
-## Download
+## Download (Termux/Android)
 
-This fork publishes **Termux/Android** builds. The Windows installers below
-come from upstream [Tazmyan/LarpCode](https://github.com/Tazmyan/LarpCode).
+This fork targets Termux/Android (bionic aarch64). Use the Termux installer
+below or the release asset `larpcode-android-arm64`.
 
 LarpCode comes in two shapes. Choose one:
 

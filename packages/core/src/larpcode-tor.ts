@@ -6,18 +6,14 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync, statSync } from "no
 import { homedir } from "node:os"
 import { dirname as pathDirname, join as pathJoin, resolve as pathResolve } from "node:path"
 
-// LarpCode portable Tor manager.
+// LarpCode Tor manager (Termux/Android).
 //
-// Bundled tor.exe + geoip ship under {install}\deps\tor\. On first reset click,
-// ensureTor() writes a torrc, launches tor as a background child, and waits
-// for the "Bootstrapped 100%" line in stdout. Subsequent reset clicks skip the
-// launch and just send SIGNAL NEWNYM via the control port — new circuit
-// cost ~2s, no process churn.
+// Uses `tor` from LARPCODE_TOR_BIN, bundled deps/tor/tor, $PREFIX/bin/tor, or PATH.
+// On first ensureTor(), writes torrc, launches tor as detached child, waits for
+// "Bootstrapped 100%". Later resets send SIGNAL NEWNYM via control port (~2s).
 //
-// SOCKS5 proxy at 127.0.0.1:TOR_SOCKS_PORT handles the actual traffic. The
-// companion dispatcher (larpcode-socks-dispatcher.ts) routes outbound
-// opencode.ai requests through it; everything else (BYOK anthropic/openai,
-// localhost, etc.) stays on the direct dispatcher.
+// SOCKS5 proxy at 127.0.0.1:TOR_SOCKS_PORT carries opencode.ai traffic when Tor
+// egress is selected; other traffic stays direct.
 
 export const TOR_SOCKS_PORT = 9150
 export const TOR_CONTROL_PORT = 9151
@@ -27,26 +23,44 @@ export function torDataDir(): string {
   return pathJoin(data, "opencode", "tor")
 }
 
-// Find the bundled tor.exe. In an installed build it lives at
-// <install>\deps\tor\tor.exe next to desktop-pkg/. The sidecar runs as
-// opencode-cli.exe under desktop-pkg\resources, so we walk up from
-// process.execPath until we find a sibling deps/tor/tor.exe. In dev the
-// fallback is the repo path installer-stage/deps/tor/tor.exe.
+function isFile(file: string): boolean {
+  try {
+    return statSync(file).isFile()
+  } catch {
+    return false
+  }
+}
+
+function findOnPath(name: string): string | null {
+  for (const dir of (process.env.PATH ?? "").split(":").filter(Boolean)) {
+    const candidate = pathJoin(dir, name)
+    if (isFile(candidate)) return candidate
+  }
+  return null
+}
+
+// Find tor binary. Termux order: LARPCODE_TOR_BIN, bundled deps/tor/tor,
+// $PREFIX/bin/tor, then PATH.
 export function torBinaryPath(): string | null {
-  const binName = process.platform === "win32" ? "tor.exe" : "tor"
-  // Walk up from execPath looking for deps/tor/<bin>.
+  const envPath = process.env.LARPCODE_TOR_BIN?.trim()
+  if (envPath && isFile(envPath)) return envPath
+
   let dir = pathResolve(pathDirname(process.execPath))
   for (let i = 0; i < 6; i++) {
-    const candidate = pathJoin(dir, "deps", "tor", binName)
-    if (existsSync(candidate)) return candidate
+    const candidate = pathJoin(dir, "deps", "tor", "tor")
+    if (isFile(candidate)) return candidate
     const parent = pathDirname(dir)
     if (parent === dir) break
     dir = parent
   }
-  // Env var override, useful for the dev harness.
-  const envPath = process.env.LARPCODE_TOR_BIN
-  if (envPath && existsSync(envPath)) return envPath
-  return null
+
+  const prefix = process.env.PREFIX
+  if (prefix) {
+    const candidate = pathJoin(prefix, "bin", "tor")
+    if (isFile(candidate)) return candidate
+  }
+
+  return findOnPath("tor")
 }
 
 export function geoipPath(): string | null {
@@ -129,7 +143,7 @@ export async function ensureTor(): Promise<EnsureTorResult> {
   }
 
   const bin = torBinaryPath()
-  if (!bin) return { status: "skipped", reason: "tor binary not bundled with this install" }
+  if (!bin) return { status: "skipped", reason: "tor binary not found (install tor or set LARPCODE_TOR_BIN)" }
 
   // Reuse an existing tor from a previous sidecar lifetime if its control
   // port answers. We can't check PID because the previous process is in a
@@ -145,15 +159,13 @@ export async function ensureTor(): Promise<EnsureTorResult> {
   const stdoutPath = pathJoin(dataDir, "tor-stdout.log")
   const stderrPath = pathJoin(dataDir, "tor-stderr.log")
 
-  // Spawn detached so Electron tearing down the sidecar doesn't kill tor.
+  // Spawn detached so sidecar teardown doesn't kill tor.
   // We leak the child reference intentionally — tor outlives this process
   // and re-attaches on next sidecar boot via the control-port probe above.
   const startedAt = Date.now()
-  // windowsHide keeps a console window from flashing up on Windows.
   const child = spawn(bin, ["-f", torrcPath, "--quiet"], {
     detached: true,
     stdio: ["ignore", "pipe", "pipe"],
-    windowsHide: true,
   })
   // Pipe stdout/stderr to log files so bootstrap progress is observable
   // and failures are diagnosable without tearing tor down.
