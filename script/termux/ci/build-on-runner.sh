@@ -41,5 +41,8 @@ docker run --rm \
   exit 1
 }
 
-chmod 0755 "$OUT_HOST/larpcode-android-arm64"
+# The artifact is owned by the container's `system` user (uid 1000) on the host
+# filesystem, so the runner user cannot chmod it. build.sh already sets 0755.
+[ -x "$OUT_HOST/larpcode-android-arm64" ] || echo "warning: artifact is not executable" >&2
+
 echo "$OUT_HOST"
