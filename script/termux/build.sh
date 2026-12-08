@@ -57,7 +57,18 @@ echo "== manifest delta (@androidtui natives) =="
 "$BUN_BIN" script/termux/manifest.ts apply
 
 echo "== bun install =="
-"$BUN_BIN" install
+# termux-docker has no /usr/bin/env, so every lifecycle script dies with
+# "bad interpreter" (husky's shebang). Skip them there and run the one
+# postinstall we actually need.
+INSTALL_SCRIPTS=1
+if [ ! -x /usr/bin/env ]; then
+  INSTALL_SCRIPTS=0
+  echo "no /usr/bin/env: installing without lifecycle scripts"
+  "$BUN_BIN" install --ignore-scripts
+else
+  "$BUN_BIN" install
+fi
+[ "$INSTALL_SCRIPTS" = "1" ] || "$BUN_BIN" run --cwd packages/core fix-node-pty
 
 echo "== compile: linux-arm64 target -> bionic binary =="
 WEB_UI_FLAG="--skip-web-ui"
